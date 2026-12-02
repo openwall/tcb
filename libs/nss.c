@@ -145,7 +145,7 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 {
 	struct dirent *result;
 	off_t currpos;
-	int retval, saved_errno;
+	int retval, error, saved_errno;
 
 	if (!tcbdir) {
 		errno = ENOENT;
@@ -155,17 +155,14 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 	do {
 		currpos = telldir(tcbdir);
 		saved_errno = errno;
+		/* readdir returns NULL without setting errno at end of input. */
 		errno = 0;
 		result = readdir(tcbdir);
-		if (!result && errno) {
-			close_tcbdir();
-			errno = saved_errno;
-			return NSS_STATUS_UNAVAIL;
-		}
 		if (!result) {
+			error = errno;
 			close_tcbdir();
-			errno = ENOENT;
-			return NSS_STATUS_NOTFOUND;
+			errno = error ? error : ENOENT;
+			return error ? NSS_STATUS_UNAVAIL : NSS_STATUS_NOTFOUND;
 		}
 		errno = saved_errno;
 	} while (!strcmp(result->d_name, ".") ||
