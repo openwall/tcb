@@ -1,6 +1,10 @@
 2026-12-02  Dmitry V. Levin  <ldv at owl.openwall.com>
 	    Björn Esser  <besser82 at fedoraproject.org>
 
+	libnss_tcb: Preserve shadow open errors across cleanup.
+	* libs/nss.c (tcb_safe_open): Save the fdopen error across close.
+	(_nss_tcb_getspnam_r): Save the open error across free.
+
 	libnss_tcb: Report callback errors via errnop.
 	* libs/nss.c (_nss_tcb_getspnam_r): Report failures through errnop.
 	(_nss_tcb_getspent_r): Collect lookup errors locally and report

@@ -91,8 +91,11 @@ static FILE *tcb_safe_open(const char *file, const char *name)
 		return 0;
 
 	f = fdopen(fd, "r");
-	if (!f)
+	if (!f) {
+		saved_errno = errno;
 		close(fd);
+		errno = saved_errno;
+	}
 
 	return f;
 }
@@ -117,10 +120,11 @@ enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
 	}
 
 	f = tcb_safe_open(file, name);
+	error = errno;
 	free(file);
 	if (!f) {
-		*errnop = errno;
-		return *errnop == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
+		*errnop = error;
+		return error == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
 	}
 
 	/*
