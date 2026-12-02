@@ -14,18 +14,18 @@
 
 static __thread DIR *tcbdir = NULL;
 
-int _nss_tcb_setspent(void)
+enum nss_status _nss_tcb_setspent(unused int stayopen)
 {
 	if (!tcbdir) {
 		tcbdir = opendir(TCB_DIR);
 		if (!tcbdir)
 			return NSS_STATUS_UNAVAIL;
 
-		return 1;
+		return NSS_STATUS_SUCCESS;
 	}
 
 	rewinddir(tcbdir);
-	return 1;
+	return NSS_STATUS_SUCCESS;
 }
 
 static void close_tcbdir(void)
@@ -36,10 +36,10 @@ static void close_tcbdir(void)
 	}
 }
 
-int _nss_tcb_endspent(void)
+enum nss_status _nss_tcb_endspent(void)
 {
 	close_tcbdir();
-	return 1;
+	return NSS_STATUS_SUCCESS;
 }
 
 /******************************************************************************
@@ -97,8 +97,8 @@ static FILE *tcb_safe_open(const char *file, const char *name)
 	return f;
 }
 
-int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
-    char *__buffer, size_t __buflen, unused struct spwd **__result)
+enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
+    char *buffer, size_t buflen, unused int *errnop)
 {
 	struct spwd *result;
 	FILE *f;
@@ -122,7 +122,7 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	 * The parser takes a result pointer slot, not an NSS error slot.
 	 * Its return value is the error number and may differ from errno.
 	 */
-	error = fgetspent_r(f, __result_buf, __buffer, __buflen, &result);
+	error = fgetspent_r(f, result_buf, buffer, buflen, &result);
 	fclose(f);
 	if (!error)
 		return NSS_STATUS_SUCCESS;
@@ -140,12 +140,13 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	}
 }
 
-int _nss_tcb_getspent_r(struct spwd *__result_buf,
-    char *__buffer, size_t __buflen, struct spwd **__result)
+enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
+    char *buffer, size_t buflen, int *errnop)
 {
 	struct dirent *result;
 	off_t currpos;
-	int retval, error, saved_errno;
+	enum nss_status status;
+	int error, saved_errno;
 
 	if (!tcbdir) {
 		errno = ENOENT;
@@ -168,10 +169,10 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 	} while (!strcmp(result->d_name, ".") ||
 	    !strcmp(result->d_name, "..") || result->d_name[0] == ':');
 
-	retval = _nss_tcb_getspnam_r(result->d_name, __result_buf, __buffer,
-	    __buflen, __result);
+	status = _nss_tcb_getspnam_r(result->d_name, result_buf, buffer,
+	    buflen, errnop);
 
-	switch (retval) {
+	switch (status) {
 	case NSS_STATUS_SUCCESS:
 		return NSS_STATUS_SUCCESS;
 
@@ -185,6 +186,6 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 		saved_errno = errno;
 		close_tcbdir();
 		errno = saved_errno;
-		return retval;
+		return status;
 	}
 }
