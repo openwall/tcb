@@ -1,6 +1,10 @@
 2026-12-02  Dmitry V. Levin  <ldv at owl.openwall.com>
 	    Björn Esser  <besser82 at fedoraproject.org>
 
+	libnss_tcb: Report EAGAIN on path allocation failure.
+	* libs/nss.c (_nss_tcb_getspnam_r): Report EAGAIN through errnop
+	when allocating the shadow file path fails.
+
 	libnss_tcb: Treat shadow read EAGAIN as retryable.
 	* libs/nss.c (_nss_tcb_getspnam_r): Return NSS_STATUS_TRYAGAIN
 	when fgetspent_r returns EAGAIN.

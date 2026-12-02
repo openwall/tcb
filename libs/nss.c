@@ -115,7 +115,8 @@ enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
 	}
 
 	if (asprintf(&file, TCB_FMT, name) < 0) {
-		*errnop = errno;
+		/* Report a resource failure, not a request for a larger buffer. */
+		*errnop = EAGAIN;
 		return NSS_STATUS_TRYAGAIN;
 	}
 
