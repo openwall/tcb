@@ -165,7 +165,7 @@ enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
 		return NSS_STATUS_UNAVAIL;
 	}
 
-	do {
+	for (;;) {
 		currpos = telldir(tcbdir);
 		saved_errno = errno;
 		/* readdir returns NULL without setting errno at end of input. */
@@ -178,11 +178,17 @@ enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
 			return error ? NSS_STATUS_UNAVAIL : NSS_STATUS_NOTFOUND;
 		}
 		errno = saved_errno;
-	} while (!strcmp(result->d_name, ".") ||
-	    !strcmp(result->d_name, "..") || result->d_name[0] == ':');
+		if (!strcmp(result->d_name, ".") ||
+		    !strcmp(result->d_name, "..") || result->d_name[0] == ':')
+			continue;
 
-	status = _nss_tcb_getspnam_r(result->d_name, result_buf, buffer,
-	    buflen, &error);
+		status = _nss_tcb_getspnam_r(result->d_name, result_buf, buffer,
+		    buflen, &error);
+		/* A missing shadow entry does not end enumeration. */
+		if (status != NSS_STATUS_NOTFOUND)
+			break;
+		errno = saved_errno;
+	}
 	if (status == NSS_STATUS_SUCCESS)
 		return status;
 	/* A retry must read the same entry rather than skip to the next one. */
