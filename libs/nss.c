@@ -27,12 +27,17 @@ int _nss_tcb_setspent(void)
 	return 1;
 }
 
-int _nss_tcb_endspent(void)
+static void close_tcbdir(void)
 {
 	if (tcbdir) {
 		closedir(tcbdir);
 		tcbdir = NULL;
 	}
+}
+
+int _nss_tcb_endspent(void)
+{
+	close_tcbdir();
 	return 1;
 }
 
@@ -151,15 +156,13 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 		errno = 0;
 		result = readdir(tcbdir);
 		if (!result && errno) {
-			closedir(tcbdir);
+			close_tcbdir();
 			errno = saved_errno;
-			tcbdir = NULL;
 			return NSS_STATUS_UNAVAIL;
 		}
 		if (!result) {
-			closedir(tcbdir);
+			close_tcbdir();
 			errno = ENOENT;
-			tcbdir = NULL;
 			return NSS_STATUS_NOTFOUND;
 		}
 		errno = saved_errno;
@@ -181,9 +184,8 @@ int _nss_tcb_getspent_r(struct spwd *__result_buf,
 
 	default:
 		saved_errno = errno;
-		closedir(tcbdir);
+		close_tcbdir();
 		errno = saved_errno;
-		tcbdir = NULL;
 		return retval;
 	}
 }
