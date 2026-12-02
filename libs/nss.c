@@ -10,6 +10,7 @@
 #include <dirent.h>
 
 #include "tcb.h"
+#include "attribute.h"
 
 static __thread DIR *tcbdir = NULL;
 
@@ -97,8 +98,9 @@ static FILE *tcb_safe_open(const char *file, const char *name)
 }
 
 int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
-    char *__buffer, size_t __buflen, struct spwd **__result)
+    char *__buffer, size_t __buflen, unused struct spwd **__result)
 {
+	struct spwd *result;
 	FILE *f;
 	char *file;
 	int retval, saved_errno;
@@ -116,7 +118,8 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	if (!f)
 		return errno == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
 
-	retval = fgetspent_r(f, __result_buf, __buffer, __buflen, __result);
+	/* fgetspent_r needs a result pointer slot, not the NSS error slot. */
+	retval = fgetspent_r(f, __result_buf, __buffer, __buflen, &result);
 	saved_errno = errno;
 	fclose(f);
 	errno = saved_errno;
