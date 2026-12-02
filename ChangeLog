@@ -1,6 +1,10 @@
 2026-12-02  Dmitry V. Levin  <ldv at owl.openwall.com>
 	    Björn Esser  <besser82 at fedoraproject.org>
 
+	libnss_tcb: Use the fgetspent_r return code.
+	* libs/nss.c (_nss_tcb_getspnam_r): Report and classify read
+	failures using the fgetspent_r return code rather than errno.
+
 	libnss_tcb: Pass a local result pointer to fgetspent_r.
 	* libs/nss.c (_nss_tcb_getspnam_r): Use a local result pointer
 	instead of forwarding the NSS callback's last argument.

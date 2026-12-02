@@ -103,7 +103,7 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	struct spwd *result;
 	FILE *f;
 	char *file;
-	int retval, saved_errno;
+	int error;
 
 	/* Disallow potentially-malicious user names */
 	if (!is_valid_username(name)) {
@@ -118,22 +118,21 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	if (!f)
 		return errno == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
 
-	/* fgetspent_r needs a result pointer slot, not the NSS error slot. */
-	retval = fgetspent_r(f, __result_buf, __buffer, __buflen, &result);
-	saved_errno = errno;
+	/*
+	 * The parser takes a result pointer slot, not an NSS error slot.
+	 * Its return value is the error number and may differ from errno.
+	 */
+	error = fgetspent_r(f, __result_buf, __buffer, __buflen, &result);
 	fclose(f);
-	errno = saved_errno;
-	if (!retval)
+	if (!error)
 		return NSS_STATUS_SUCCESS;
 
-	switch (saved_errno) {
-	case 0:
-		return NSS_STATUS_SUCCESS;
-
+	errno = error;
+	switch (error) {
 	case ENOENT:
 		return NSS_STATUS_NOTFOUND;
 
-	case ERANGE:
+	case ERANGE: /* glibc retries with a larger buffer */
 		return NSS_STATUS_TRYAGAIN;
 
 	default:
