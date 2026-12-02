@@ -140,22 +140,54 @@ int ulckpwdf_tcb(void)
 }
 
 /*
- * Two setfsuid() in a row - stupid, but how the hell am I supposed to check
- * whether setfsuid() succeeded?
+ * The setters normally return the previous ID even when a change is
+ * refused.  Call twice to verify the change.  If the syscall itself
+ * returns an error, glibc translates it into -1 and sets errno.  Check
+ * for both and clear errno before each call to rule out stale errors.
  */
 static int ch_uid(uid_t uid, uid_t *save)
 {
-	uid_t tmp = setfsuid(uid);
+	int rc, saved_errno = errno;
+
+	errno = 0;
+	rc = setfsuid(uid);
+	if (rc == -1 && errno)
+		return 0;
 	if (save)
-		*save = tmp;
-	return (uid_t) setfsuid(uid) == uid;
+		*save = (uid_t) rc;
+
+	errno = 0;
+	rc = setfsuid(uid);
+	if (rc == -1 && errno)
+		return 0;
+	if ((uid_t) rc != uid) {
+		errno = EPERM;
+		return 0;
+	}
+	errno = saved_errno;
+	return 1;
 }
 static int ch_gid(gid_t gid, gid_t *save)
 {
-	gid_t tmp = setfsgid(gid);
+	int rc, saved_errno = errno;
+
+	errno = 0;
+	rc = setfsgid(gid);
+	if (rc == -1 && errno)
+		return 0;
 	if (save)
-		*save = tmp;
-	return (gid_t) setfsgid(gid) == gid;
+		*save = (gid_t) rc;
+
+	errno = 0;
+	rc = setfsgid(gid);
+	if (rc == -1 && errno)
+		return 0;
+	if ((gid_t) rc != gid) {
+		errno = EPERM;
+		return 0;
+	}
+	errno = saved_errno;
+	return 1;
 }
 
 static int sys_setgroups(size_t size, const gid_t *list)
