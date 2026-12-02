@@ -1,6 +1,11 @@
 2026-12-02  Dmitry V. Levin  <ldv at owl.openwall.com>
 	    Björn Esser  <besser82 at fedoraproject.org>
 
+	libnss_tcb: Report callback errors via errnop.
+	* libs/nss.c (_nss_tcb_getspnam_r): Report failures through errnop.
+	(_nss_tcb_getspent_r): Collect lookup errors locally and report
+	errors through errnop after cleanup.
+
 	libnss_tcb: Match glibc NSS function prototypes.
 	* libs/nss.c (_nss_tcb_setspent): Return enum nss_status and accept
 	the stayopen argument.

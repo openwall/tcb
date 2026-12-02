@@ -98,7 +98,7 @@ static FILE *tcb_safe_open(const char *file, const char *name)
 }
 
 enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
-    char *buffer, size_t buflen, unused int *errnop)
+    char *buffer, size_t buflen, int *errnop)
 {
 	struct spwd *result;
 	FILE *f;
@@ -107,16 +107,21 @@ enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
 
 	/* Disallow potentially-malicious user names */
 	if (!is_valid_username(name)) {
-		errno = ENOENT;
+		*errnop = ENOENT;
 		return NSS_STATUS_NOTFOUND;
 	}
 
-	if (asprintf(&file, TCB_FMT, name) < 0)
+	if (asprintf(&file, TCB_FMT, name) < 0) {
+		*errnop = errno;
 		return NSS_STATUS_TRYAGAIN;
+	}
+
 	f = tcb_safe_open(file, name);
 	free(file);
-	if (!f)
-		return errno == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
+	if (!f) {
+		*errnop = errno;
+		return *errnop == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
+	}
 
 	/*
 	 * The parser takes a result pointer slot, not an NSS error slot.
@@ -124,10 +129,11 @@ enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
 	 */
 	error = fgetspent_r(f, result_buf, buffer, buflen, &result);
 	fclose(f);
+	/* Report success through the NSS status, not through errnop. */
 	if (!error)
 		return NSS_STATUS_SUCCESS;
 
-	errno = error;
+	*errnop = error;
 	switch (error) {
 	case ENOENT:
 		return NSS_STATUS_NOTFOUND;
@@ -149,7 +155,7 @@ enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
 	int error, saved_errno;
 
 	if (!tcbdir) {
-		errno = ENOENT;
+		*errnop = ENOENT;
 		return NSS_STATUS_UNAVAIL;
 	}
 
@@ -162,7 +168,7 @@ enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
 		if (!result) {
 			error = errno;
 			close_tcbdir();
-			errno = error ? error : ENOENT;
+			*errnop = error ? error : ENOENT;
 			return error ? NSS_STATUS_UNAVAIL : NSS_STATUS_NOTFOUND;
 		}
 		errno = saved_errno;
@@ -170,22 +176,15 @@ enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
 	    !strcmp(result->d_name, "..") || result->d_name[0] == ':');
 
 	status = _nss_tcb_getspnam_r(result->d_name, result_buf, buffer,
-	    buflen, errnop);
-
-	switch (status) {
-	case NSS_STATUS_SUCCESS:
-		return NSS_STATUS_SUCCESS;
-
-	case NSS_STATUS_TRYAGAIN:
-		saved_errno = errno;
-		seekdir(tcbdir, currpos);
-		errno = saved_errno;
-		return NSS_STATUS_TRYAGAIN;
-
-	default:
-		saved_errno = errno;
-		close_tcbdir();
-		errno = saved_errno;
+	    buflen, &error);
+	if (status == NSS_STATUS_SUCCESS)
 		return status;
-	}
+	/* A retry must read the same entry rather than skip to the next one. */
+	if (status == NSS_STATUS_TRYAGAIN)
+		seekdir(tcbdir, currpos);
+	else
+		close_tcbdir();
+	/* Publish the lookup error after cleanup: errnop may point to errno. */
+	*errnop = error;
+	return status;
 }
