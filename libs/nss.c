@@ -142,6 +142,7 @@ enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
 	case ENOENT:
 		return NSS_STATUS_NOTFOUND;
 
+	case EAGAIN:
 	case ERANGE: /* glibc retries with a larger buffer */
 		return NSS_STATUS_TRYAGAIN;
 
