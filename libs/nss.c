@@ -10,30 +10,36 @@
 #include <dirent.h>
 
 #include "tcb.h"
+#include "attribute.h"
 
 static __thread DIR *tcbdir = NULL;
 
-int _nss_tcb_setspent(void)
+enum nss_status _nss_tcb_setspent(unused int stayopen)
 {
 	if (!tcbdir) {
 		tcbdir = opendir(TCB_DIR);
 		if (!tcbdir)
 			return NSS_STATUS_UNAVAIL;
 
-		return 1;
+		return NSS_STATUS_SUCCESS;
 	}
 
 	rewinddir(tcbdir);
-	return 1;
+	return NSS_STATUS_SUCCESS;
 }
 
-int _nss_tcb_endspent(void)
+static void close_tcbdir(void)
 {
 	if (tcbdir) {
 		closedir(tcbdir);
 		tcbdir = NULL;
 	}
-	return 1;
+}
+
+enum nss_status _nss_tcb_endspent(void)
+{
+	close_tcbdir();
+	return NSS_STATUS_SUCCESS;
 }
 
 /******************************************************************************
@@ -85,47 +91,60 @@ static FILE *tcb_safe_open(const char *file, const char *name)
 		return 0;
 
 	f = fdopen(fd, "r");
-	if (!f)
+	if (!f) {
+		saved_errno = errno;
 		close(fd);
+		errno = saved_errno;
+	}
 
 	return f;
 }
 
-int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
-    char *__buffer, size_t __buflen, struct spwd **__result)
+enum nss_status _nss_tcb_getspnam_r(const char *name, struct spwd *result_buf,
+    char *buffer, size_t buflen, int *errnop)
 {
+	struct spwd *result;
 	FILE *f;
 	char *file;
-	int retval, saved_errno;
+	int error;
 
 	/* Disallow potentially-malicious user names */
 	if (!is_valid_username(name)) {
-		errno = ENOENT;
+		*errnop = ENOENT;
 		return NSS_STATUS_NOTFOUND;
 	}
 
-	if (asprintf(&file, TCB_FMT, name) < 0)
+	if (asprintf(&file, TCB_FMT, name) < 0) {
+		/* Report a resource failure, not a request for a larger buffer. */
+		*errnop = EAGAIN;
 		return NSS_STATUS_TRYAGAIN;
+	}
+
 	f = tcb_safe_open(file, name);
+	error = errno;
 	free(file);
-	if (!f)
-		return errno == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
+	if (!f) {
+		*errnop = error;
+		return error == ENOENT ? NSS_STATUS_NOTFOUND : NSS_STATUS_UNAVAIL;
+	}
 
-	retval = fgetspent_r(f, __result_buf, __buffer, __buflen, __result);
-	saved_errno = errno;
+	/*
+	 * The parser takes a result pointer slot, not an NSS error slot.
+	 * Its return value is the error number and may differ from errno.
+	 */
+	error = fgetspent_r(f, result_buf, buffer, buflen, &result);
 	fclose(f);
-	errno = saved_errno;
-	if (!retval)
+	/* Report success through the NSS status, not through errnop. */
+	if (!error)
 		return NSS_STATUS_SUCCESS;
 
-	switch (saved_errno) {
-	case 0:
-		return NSS_STATUS_SUCCESS;
-
+	*errnop = error;
+	switch (error) {
 	case ENOENT:
 		return NSS_STATUS_NOTFOUND;
 
-	case ERANGE:
+	case EAGAIN:
+	case ERANGE: /* glibc retries with a larger buffer */
 		return NSS_STATUS_TRYAGAIN;
 
 	default:
@@ -133,57 +152,51 @@ int _nss_tcb_getspnam_r(const char *name, struct spwd *__result_buf,
 	}
 }
 
-int _nss_tcb_getspent_r(struct spwd *__result_buf,
-    char *__buffer, size_t __buflen, struct spwd **__result)
+enum nss_status _nss_tcb_getspent_r(struct spwd *result_buf,
+    char *buffer, size_t buflen, int *errnop)
 {
 	struct dirent *result;
 	off_t currpos;
-	int retval, saved_errno;
+	enum nss_status status;
+	int error, saved_errno;
 
 	if (!tcbdir) {
-		errno = ENOENT;
+		*errnop = ENOENT;
 		return NSS_STATUS_UNAVAIL;
 	}
 
-	do {
+	for (;;) {
 		currpos = telldir(tcbdir);
 		saved_errno = errno;
+		/* readdir returns NULL without setting errno at end of input. */
 		errno = 0;
 		result = readdir(tcbdir);
-		if (!result && errno) {
-			closedir(tcbdir);
-			errno = saved_errno;
-			tcbdir = NULL;
-			return NSS_STATUS_UNAVAIL;
-		}
 		if (!result) {
-			closedir(tcbdir);
-			errno = ENOENT;
-			tcbdir = NULL;
-			return NSS_STATUS_NOTFOUND;
+			error = errno;
+			close_tcbdir();
+			*errnop = error ? error : ENOENT;
+			return error ? NSS_STATUS_UNAVAIL : NSS_STATUS_NOTFOUND;
 		}
 		errno = saved_errno;
-	} while (!strcmp(result->d_name, ".") ||
-	    !strcmp(result->d_name, "..") || result->d_name[0] == ':');
+		if (!strcmp(result->d_name, ".") ||
+		    !strcmp(result->d_name, "..") || result->d_name[0] == ':')
+			continue;
 
-	retval = _nss_tcb_getspnam_r(result->d_name, __result_buf, __buffer,
-	    __buflen, __result);
-
-	switch (retval) {
-	case NSS_STATUS_SUCCESS:
-		return NSS_STATUS_SUCCESS;
-
-	case NSS_STATUS_TRYAGAIN:
-		saved_errno = errno;
-		seekdir(tcbdir, currpos);
+		status = _nss_tcb_getspnam_r(result->d_name, result_buf, buffer,
+		    buflen, &error);
+		/* A missing shadow entry does not end enumeration. */
+		if (status != NSS_STATUS_NOTFOUND)
+			break;
 		errno = saved_errno;
-		return NSS_STATUS_TRYAGAIN;
-
-	default:
-		saved_errno = errno;
-		closedir(tcbdir);
-		errno = saved_errno;
-		tcbdir = NULL;
-		return retval;
 	}
+	if (status == NSS_STATUS_SUCCESS)
+		return status;
+	/* A retry must read the same entry rather than skip to the next one. */
+	if (status == NSS_STATUS_TRYAGAIN)
+		seekdir(tcbdir, currpos);
+	else
+		close_tcbdir();
+	/* Publish the lookup error after cleanup: errnop may point to errno. */
+	*errnop = error;
+	return status;
 }
